@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { NPCS } from '../content/npcs';
 import { perkDef, type PerkId } from '../core/perks';
+import { TILE } from '../core/trainGenerator';
 import { QUEST_LENGTH, stageFor, type Stage } from '../core/romance';
 import type { GameState } from '../core/gameState';
 import type { Text } from '../core/types';
@@ -15,6 +16,7 @@ const STAGE_LABEL: Record<Stage, string> = {
 };
 
 const LED_H = 58;
+const MAP_S = 6;
 const LED_SPEED = 80;
 
 /** Overlay scene: bars, station timer, perks and the amber dot-matrix LED ticker. */
@@ -30,6 +32,9 @@ export class HudScene extends Phaser.Scene {
   private perkLayer!: Phaser.GameObjects.Container;
   private perkSig = '';
   private romanceText!: Phaser.GameObjects.Text;
+  private mapGfx!: Phaser.GameObjects.Graphics;
+  private mapUi!: Phaser.GameObjects.Container;
+  private mapOpen = false;
   private ledCs!: Phaser.GameObjects.Text;
   private ledEn!: Phaser.GameObjects.Text;
   private queue: Text[] = [];
@@ -92,6 +97,7 @@ export class HudScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0);
     this.perkLayer = this.add.container(16, H - LED_H - 34);
+    this.createMap();
     this.romanceText = this.add.text(18, 92, '', {
       fontFamily: FONT,
       fontSize: '11px',
@@ -184,6 +190,7 @@ export class HudScene extends Phaser.Scene {
     );
     this.drawPerks();
     this.drawRomance();
+    if (this.mapOpen) this.drawMap();
     this.runLed(delta);
   }
 
@@ -214,6 +221,98 @@ export class HudScene extends Phaser.Scene {
     (this.barLabels[2] as Phaser.GameObjects.Text).setText(
       `Výdrž / Stamina  ${Math.round(s.stamina)}`,
     );
+  }
+
+  private createMap(): void {
+    this.mapOpen = false;
+    const layout = this.state.layout;
+    const w = layout.tilesW * MAP_S;
+    const x0 = (W - w) / 2;
+    this.mapUi = this.add.container(0, 0).setDepth(50).setVisible(false);
+    this.mapUi.add(
+      this.add.rectangle(W / 2, 250, W - 24, 280, 0x0b1020, 0.93).setStrokeStyle(3, 0x6f93c4),
+    );
+    this.mapUi.add(
+      this.add
+        .text(W / 2, 124, 'Mapa vlaku / Train map   [M] zavřít / close', {
+          fontFamily: FONT,
+          fontSize: '15px',
+          color: '#ffb000',
+          fontStyle: 'bold',
+        })
+        .setOrigin(0.5),
+    );
+    const names: Record<string, string> = {
+      open: '2. třída',
+      compartment: 'Kupé',
+      dining: 'Jídelní vůz',
+      vestibule: 'WC / vestibul',
+    };
+    for (const car of layout.cars) {
+      this.mapUi.add(
+        this.add
+          .text(x0 + (car.x0 + car.length / 2) * MAP_S, 306, names[car.type] ?? car.type, {
+            fontFamily: FONT,
+            fontSize: '11px',
+            color: '#cfd8dc',
+          })
+          .setOrigin(0.5, 0),
+      );
+    }
+    this.mapUi.add(
+      this.add
+        .text(W / 2, 332, '● ty   ● pasažér s problémem   ♥ NPC   ? záhada', {
+          fontFamily: FONT,
+          fontSize: '12px',
+          color: '#aab7c9',
+        })
+        .setOrigin(0.5, 0),
+    );
+    this.mapGfx = this.add.graphics().setDepth(51).setVisible(false);
+    this.input.keyboard?.on('keydown-M', () => this.toggleMap());
+    this.events.once('shutdown', () => this.input.keyboard?.removeAllListeners('keydown-M'));
+  }
+
+  private toggleMap(): void {
+    this.mapOpen = !this.mapOpen;
+    this.mapUi.setVisible(this.mapOpen);
+    this.mapGfx.setVisible(this.mapOpen);
+  }
+
+  private drawMap(): void {
+    const s = this.state;
+    const l = s.layout;
+    const w = l.tilesW * MAP_S;
+    const x0 = (W - w) / 2;
+    const y0 = 262 - (l.tilesH * MAP_S) / 2 - 36 + 36;
+    const g = this.mapGfx;
+    g.clear();
+    const colors: Record<string, number> = {
+      floor: 0x5a7ca6,
+      door: 0xf2f4f7,
+      wall: 0x9aa5b1,
+      seat: 0x1b3a6b,
+      table: 0xb08968,
+      counter: 0xcfd8dc,
+    };
+    for (let y = 0; y < l.tilesH; y++) {
+      for (let x = 0; x < l.tilesW; x++) {
+        const k = l.tiles[y]?.[x];
+        if (!k || k === 'void') continue;
+        g.fillStyle(colors[k] ?? 0x000000, 1);
+        g.fillRect(x0 + x * MAP_S, y0 + y * MAP_S, MAP_S, MAP_S);
+      }
+    }
+    const dot = (tx: number, ty: number, color: number, r: number) => {
+      g.fillStyle(color, 1);
+      g.fillCircle(x0 + (tx + 0.5) * MAP_S, y0 + (ty + 0.5) * MAP_S, r);
+    };
+    for (const m of s.mysteries) dot(m.x, m.y, 0xb388ff, 4);
+    for (const n of NPCS) dot(s.npcSpots[n.id].x, s.npcSpots[n.id].y, 0xff80ab, 4);
+    for (const i of s.incidents) dot(i.x, i.y, 0xff3d3d, 4);
+    const game = this.scene.get('Game') as unknown as { px: number; py: number };
+    const blink = Math.floor(this.time.now / 300) % 2 === 0;
+    dot(game.px / TILE - 0.5, game.py / TILE - 0.5, blink ? 0xffffff : 0xffd54f, 5);
   }
 
   private drawRomance(): void {

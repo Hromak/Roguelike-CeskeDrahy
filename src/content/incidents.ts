@@ -70,7 +70,7 @@ export const INCIDENTS: IncidentDef[] = [
       en: 'An old Hanák looks for his suitcase full of tvarůžky. The suitcase looks for him.',
     },
     dialogue: 'hana_grandpa_1',
-    look: 3,
+    look: 0,
   },
   {
     id: 'students',
@@ -171,7 +171,7 @@ export const INCIDENTS: IncidentDef[] = [
       en: 'A manager in the quiet car runs a call on speaker. It is synergy.',
     },
     dialogue: 'loud_phone_1',
-    look: 3,
+    look: 2,
   },
   {
     id: 'smuggler',
@@ -228,7 +228,7 @@ export const INCIDENTS: IncidentDef[] = [
       en: 'A passenger thinks the conductor’s uniform is exactly his type.',
     },
     dialogue: 'drunk_flirt_1',
-    look: 3,
+    look: 2,
   },
   {
     id: 'couple_noise',

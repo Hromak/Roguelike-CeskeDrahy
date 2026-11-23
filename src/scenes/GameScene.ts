@@ -378,6 +378,9 @@ export class GameScene extends Phaser.Scene {
       const hi = (car.x0 + car.length) * TILE - vw / 2;
       tx = clampAxis(this.px, lo, hi);
     }
+    // never let the car clamp push the conductor off screen (door between cars)
+    const m = vw / 2 - 64;
+    tx = Phaser.Math.Clamp(tx, this.px - m, this.px + m);
     const ty = Phaser.Math.Clamp(this.py, vh / 2, WORLD_H * TILE - vh / 2);
     this.camX += (tx - this.camX) * 0.12;
     this.camY += (ty - this.camY) * 0.12;

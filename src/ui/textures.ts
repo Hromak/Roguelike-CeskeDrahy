@@ -30,14 +30,30 @@ function make(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: 
   g.destroy();
 }
 
-function person(g: G, shirt: number, hair: number, accent: number): void {
+function person(g: G, shirt: number, hair: number, accent: number, female = false): void {
   r(g, 0x000000, 5, 21, 14, 2); // shadow
-  r(g, shirt, 6, 10, 12, 11); // torso
-  r(g, accent, 6, 17, 12, 2); // belt / stripe
-  r(g, 0x2b2b3a, 7, 20, 4, 4); // legs
-  r(g, 0x2b2b3a, 13, 20, 4, 4);
-  r(g, COL.skin, 8, 2, 8, 8); // head
+  if (female) {
+    r(g, hair, 6, 3, 12, 10); // long hair behind the head and shoulders
+    r(g, shirt, 7, 10, 10, 8); // narrower torso
+    r(g, accent, 5, 17, 14, 5); // skirt / dress
+    r(g, COL.skin, 8, 22, 3, 2); // bare legs
+    r(g, COL.skin, 13, 22, 3, 2);
+  } else {
+    r(g, shirt, 6, 10, 12, 11); // broad torso
+    r(g, accent, 6, 17, 12, 2); // belt / stripe
+    r(g, 0x2b2b3a, 7, 20, 4, 4); // trousers
+    r(g, 0x2b2b3a, 13, 20, 4, 4);
+  }
+  r(g, COL.skin, 8, 3, 8, 7); // head
   r(g, hair, 8, 1, 8, 3);
+  if (female) {
+    r(g, hair, 7, 3, 1, 8); // side locks
+    r(g, hair, 16, 3, 1, 8);
+    r(g, 0xd7263d, 11, 8, 2, 1); // lips
+  } else {
+    r(g, hair, 8, 3, 1, 2); // short sideburns
+    r(g, hair, 15, 3, 1, 2);
+  }
   r(g, 0x222222, 10, 6, 1, 1); // eyes
   r(g, 0x222222, 13, 6, 1, 1);
   r(g, COL.skin, 4, 11, 2, 6); // arms
@@ -149,10 +165,10 @@ export function generateTextures(scene: Phaser.Scene): void {
     [0x8e7cc3, 0x9e9e9e, 0x4b3b6e],
   ];
   looks.forEach(([shirt, hair, accent], i) => {
-    make(scene, `passenger${i}`, 24, 24, (g) => person(g, shirt, hair, accent));
+    make(scene, `passenger${i}`, 24, 24, (g) => person(g, shirt, hair, accent, i % 2 === 1));
   });
   make(scene, 'npc_attendant', 24, 24, (g) => {
-    person(g, COL.white, 0x8b3a1b, COL.red);
+    person(g, COL.white, 0x8b3a1b, COL.red, true);
     r(g, COL.red, 7, 11, 10, 8); // apron
     r(g, COL.white, 9, 13, 6, 3);
   });
@@ -161,7 +177,7 @@ export function generateTextures(scene: Phaser.Scene): void {
     r(g, 0x5d4037, 17, 10, 5, 9); // backpack
   });
   make(scene, 'npc_dispatcher', 24, 24, (g) => {
-    person(g, 0xff8f00, 0x4e342e, COL.white);
+    person(g, 0xff8f00, 0x4e342e, COL.white, true);
     r(g, COL.steel, 8, 0, 8, 2); // hard-hat
     r(g, COL.white, 6, 12, 12, 2); // hi-vis stripe
   });

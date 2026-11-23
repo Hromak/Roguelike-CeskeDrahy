@@ -146,8 +146,8 @@ export class MenuScene extends Phaser.Scene {
       W / 2,
       H - 40,
       t(
-        'WASD/šipky pohyb · Shift běh · E interakce · Esc pauza',
-        'WASD/arrows move · Shift sprint · E interact · Esc pause',
+        'WASD/šipky pohyb · Shift běh · E interakce · M mapa · Esc pauza',
+        'WASD/arrows move · Shift sprint · E interact · M map · Esc pause',
       ),
       { csSize: 13, enSize: 11, color: '#cfd8dc' },
     );
