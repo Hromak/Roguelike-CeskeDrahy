@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { computeScore, type GameState } from '../core/gameState';
 import type { PerkDef } from '../core/perks';
+import { npcDef } from '../core/romance';
 import { saveBestIfBetter } from '../core/settings';
 import { sfx } from '../ui/audio';
 import { BiText, FONT, H, MenuList, W, getSettings, panel, t, updateSettings } from '../ui/widgets';
@@ -159,10 +160,11 @@ export class EndScene extends Phaser.Scene {
         : s.lossReason === 'chaos'
           ? t('CHAOS VE VLAKU', 'TRAIN CHAOS')
           : t('NERVY NA KUSY', 'NERVES SHOT');
+    const partner = s.romance.chosen ? npcDef(s.romance.chosen).name : '';
     const blurb = trueEnding
       ? t(
-          'Praha hl.n. – a ty nejedeš domů sám. Zpoždění bylo vlastně osud.',
-          'Praha hl.n. – and you are not going home alone. The delay was destiny after all.',
+          `Praha hl.n. – a ty nejedeš domů sám. ${partner} jde s tebou. Zpoždění bylo vlastně osud.`,
+          `Praha hl.n. – and you are not going home alone. ${partner} is coming with you. The delay was destiny after all.`,
         )
       : won
         ? t(

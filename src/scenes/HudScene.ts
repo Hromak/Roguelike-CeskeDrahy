@@ -1,9 +1,18 @@
 import Phaser from 'phaser';
+import { NPCS } from '../content/npcs';
 import { perkDef, type PerkId } from '../core/perks';
+import { QUEST_LENGTH, stageFor, type Stage } from '../core/romance';
 import type { GameState } from '../core/gameState';
 import type { Text } from '../core/types';
 import { COL } from '../ui/textures';
 import { BiText, FONT, H, LED_FONT, W } from '../ui/widgets';
+
+const STAGE_LABEL: Record<Stage, string> = {
+  stranger: 'Cizinec / Stranger',
+  friendly: 'Přátelé / Friendly',
+  interested: 'Zájem / Interested',
+  together: 'Spolu / Together',
+};
 
 const LED_H = 58;
 const LED_SPEED = 80;
@@ -20,6 +29,7 @@ export class HudScene extends Phaser.Scene {
   private warnText!: Phaser.GameObjects.Text;
   private perkLayer!: Phaser.GameObjects.Container;
   private perkSig = '';
+  private romanceText!: Phaser.GameObjects.Text;
   private ledCs!: Phaser.GameObjects.Text;
   private ledEn!: Phaser.GameObjects.Text;
   private queue: Text[] = [];
@@ -82,6 +92,14 @@ export class HudScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0);
     this.perkLayer = this.add.container(16, H - LED_H - 34);
+    this.romanceText = this.add.text(18, 92, '', {
+      fontFamily: FONT,
+      fontSize: '11px',
+      color: '#f8bbd0',
+      lineSpacing: 2,
+      stroke: '#000',
+      strokeThickness: 2,
+    });
 
     // LED panel: black box, amber text, dot-matrix grid overlay.
     this.add.rectangle(W / 2, H - LED_H / 2, W, LED_H, 0x0a0500).setStrokeStyle(2, 0x4b3a12);
@@ -165,6 +183,7 @@ export class HudScene extends Phaser.Scene {
         : '',
     );
     this.drawPerks();
+    this.drawRomance();
     this.runLed(delta);
   }
 
@@ -195,6 +214,17 @@ export class HudScene extends Phaser.Scene {
     (this.barLabels[2] as Phaser.GameObjects.Text).setText(
       `Výdrž / Stamina  ${Math.round(s.stamina)}`,
     );
+  }
+
+  private drawRomance(): void {
+    const r = this.state.romance;
+    const lines = NPCS.map((n) => {
+      const stage = STAGE_LABEL[stageFor(r, n.id)];
+      const quest = `${r.questSteps[n.id]}/${QUEST_LENGTH}`;
+      const mark = r.chosen === n.id ? '♥♥' : '♥';
+      return `${mark} ${n.name}: ${stage} · ${Math.round(r.affection[n.id])} · ★${quest}`;
+    });
+    this.romanceText.setText(lines.join('\n'));
   }
 
   private drawPerks(): void {

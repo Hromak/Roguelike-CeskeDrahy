@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
-import { GameState, type ActiveIncident, type GameEvent } from '../core/gameState';
+import { NPCS } from '../content/npcs';
+import { GameState, type ActiveIncident, type GameEvent, type Mystery } from '../core/gameState';
 import { moveWithCollision } from '../core/movement';
+import { npcDef, stageFor } from '../core/romance';
 import {
   AISLE_ROW,
   TILE,
@@ -9,9 +11,10 @@ import {
   type Interactable,
   type TileKind,
 } from '../core/trainGenerator';
-import type { Text } from '../core/types';
+import type { NpcId, Text } from '../core/types';
 import { sfx } from '../ui/audio';
 import { FONT, getSettings, t } from '../ui/widgets';
+import type { DialogueData, DialogueResult } from './DialogueScene';
 
 const ZOOM = 1.5;
 const INTERACT_RANGE = 1.7 * TILE;
@@ -19,7 +22,17 @@ const REPAIR_COST = 15;
 
 type Target =
   | { kind: 'incident'; inc: ActiveIncident; x: number; y: number }
-  | { kind: 'door'; it: Interactable; x: number; y: number };
+  | { kind: 'door'; it: Interactable; x: number; y: number }
+  | { kind: 'npc'; npc: NpcId; x: number; y: number }
+  | { kind: 'mystery'; m: Mystery; x: number; y: number };
+
+const MARKER_STYLE = {
+  fontFamily: FONT,
+  fontSize: '18px',
+  fontStyle: 'bold',
+  stroke: '#000',
+  strokeThickness: 3,
+};
 
 export class GameScene extends Phaser.Scene {
   state!: GameState;
@@ -51,6 +64,8 @@ export class GameScene extends Phaser.Scene {
   }> = [];
   private incidentSprites = new Map<number, Phaser.GameObjects.Container>();
   private indicators = new Map<string, Phaser.GameObjects.Image>();
+  private npcMarkers = new Map<NpcId, Phaser.GameObjects.Text>();
+  private mysterySprites = new Map<number, Phaser.GameObjects.Text>();
   private target: Target | null = null;
   private lastPrompt = '';
 
@@ -65,6 +80,8 @@ export class GameScene extends Phaser.Scene {
     this.doorSprites = [];
     this.incidentSprites = new Map();
     this.indicators = new Map();
+    this.npcMarkers = new Map();
+    this.mysterySprites = new Map();
     this.target = null;
     this.lastPrompt = '';
   }
@@ -81,6 +98,7 @@ export class GameScene extends Phaser.Scene {
     this.player = this.add.image(this.px, this.py, 'player').setDepth(10);
     this.camX = this.px;
     this.camY = this.py;
+    this.createNpcs();
 
     const cam = this.cameras.main;
     cam.setZoom(ZOOM);
@@ -176,6 +194,120 @@ export class GameScene extends Phaser.Scene {
   closeOverlay(): void {
     this.overlay = false;
     this.scene.resume();
+    // dialogues, brawls and secrets can end the run (Chaos 100 % / Sanity 0)
+    if (this.state.status === 'lost') this.endRun();
+  }
+
+  // ---- NPCs and mysteries ---------------------------------------------------------------------
+
+  private createNpcs(): void {
+    for (const n of NPCS) {
+      const spot = this.state.npcSpots[n.id];
+      const x = spot.x * TILE + TILE / 2;
+      const y = spot.y * TILE + TILE / 2;
+      this.add.image(x, y, n.texture).setDepth(9);
+      this.add
+        .text(x, y + 16, n.name, {
+          fontFamily: FONT,
+          fontSize: '10px',
+          color: '#ffffff',
+          stroke: '#000',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5, 0)
+        .setDepth(9);
+      this.npcMarkers.set(
+        n.id,
+        this.add
+          .text(x, y - 24, '', MARKER_STYLE)
+          .setOrigin(0.5)
+          .setDepth(9),
+      );
+    }
+  }
+
+  /** ★ = quest step open, ♥ = relationship started. */
+  private updateNpcMarkers(): void {
+    const r = this.state.romance;
+    for (const n of NPCS) {
+      const m = this.npcMarkers.get(n.id);
+      if (!m) continue;
+      const quest = this.questOpen(n.id);
+      const stage = stageFor(r, n.id);
+      m.setText(quest ? '★' : stage === 'stranger' ? '' : '♥');
+      m.setColor(quest ? '#ffd54f' : stage === 'together' ? '#ff4081' : '#f48fb1');
+    }
+  }
+
+  private questOpen(npc: NpcId): boolean {
+    const r = this.state.romance;
+    const step = npcDef(npc).quest[r.questSteps[npc]];
+    return (
+      !!step &&
+      this.state.segment >= step.unlockSegment &&
+      r.lastQuestSegment[npc] !== this.state.segment
+    );
+  }
+
+  private syncMysteries(): void {
+    const live = new Set(this.state.mysteries.map((m) => m.uid));
+    for (const m of this.state.mysteries) {
+      if (this.mysterySprites.has(m.uid)) continue;
+      const s = this.add
+        .text(m.x * TILE + TILE / 2, m.y * TILE + TILE / 2 - 6, '?', {
+          ...MARKER_STYLE,
+          fontSize: '26px',
+          color: '#b388ff',
+        })
+        .setOrigin(0.5)
+        .setDepth(9);
+      this.tweens.add({ targets: s, alpha: 0.4, yoyo: true, repeat: -1, duration: 500 });
+      this.mysterySprites.set(m.uid, s);
+      this.say(t('Něco podezřelého ve voze…', 'Something suspicious in the car…'));
+    }
+    for (const [uid, s] of this.mysterySprites) {
+      if (!live.has(uid)) {
+        s.destroy();
+        this.mysterySprites.delete(uid);
+      }
+    }
+  }
+
+  // ---- dialogue / brawl round trips -----------------------------------------------------------
+
+  private startDialogue(data: DialogueData): void {
+    this.openOverlay('Dialogue', data);
+  }
+
+  /** Called by the dialogue scene when the conversation ended. Game stays paused until we say so. */
+  afterDialogue(data: DialogueData, result: DialogueResult): void {
+    if (this.state.status === 'lost') {
+      this.closeOverlay();
+      return;
+    }
+    if (result.brawl) {
+      this.scene.launch('Brawl', { incidentUid: data.incidentUid });
+      return;
+    }
+    this.resolveAfterTalk(data.incidentUid);
+    this.closeOverlay();
+  }
+
+  /** Called by the brawl scene. A won brawl settles the incident; a lost one leaves it angrier. */
+  afterBrawl(won: boolean, incidentUid?: number): void {
+    if (won) this.resolveAfterTalk(incidentUid);
+    else {
+      const inc = incidentUid === undefined ? undefined : this.state.incidentAt(incidentUid);
+      if (inc) inc.anger = Math.min(100, inc.anger + 30);
+    }
+    this.closeOverlay();
+  }
+
+  private resolveAfterTalk(uid?: number): void {
+    if (uid === undefined) return;
+    const inc = this.state.incidentAt(uid);
+    if (inc)
+      this.finishIncident(inc, t('Cestující je vyřízený.', 'The passenger has been dealt with.'));
   }
 
   // ---- loop -----------------------------------------------------------------------------------
@@ -212,6 +344,8 @@ export class GameScene extends Phaser.Scene {
 
     this.updateDoors();
     this.updateCamera();
+    this.syncMysteries();
+    this.updateNpcMarkers();
     this.updateTarget();
     if (Phaser.Input.Keyboard.JustDown(k.e)) this.interact();
     for (const ev of events) this.handle(ev);
@@ -274,6 +408,25 @@ export class GameScene extends Phaser.Scene {
         best = { kind: 'door', it, x, y };
       }
     }
+    for (const n of NPCS) {
+      const spot = this.state.npcSpots[n.id];
+      const x = spot.x * TILE + TILE / 2;
+      const y = spot.y * TILE + TILE / 2;
+      const d = Math.hypot(x - this.px, y - this.py);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'npc', npc: n.id, x, y };
+      }
+    }
+    for (const m of this.state.mysteries) {
+      const x = m.x * TILE + TILE / 2;
+      const y = m.y * TILE + TILE / 2;
+      const d = Math.hypot(x - this.px, y - this.py);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'mystery', m, x, y };
+      }
+    }
     this.target = best;
     const text = best ? this.promptFor(best) : null;
     const key = text ? text.cs : '';
@@ -293,6 +446,15 @@ export class GameScene extends Phaser.Scene {
           )
         : t(`[E] Řešit: ${d.label.cs}`, `[E] Handle: ${d.label.en}`);
     }
+    if (tg.kind === 'npc') {
+      const d = npcDef(tg.npc);
+      return t(
+        `[E] Promluvit s: ${d.name} (${d.role.cs})`,
+        `[E] Talk to: ${d.name} (${d.role.en})`,
+      );
+    }
+    if (tg.kind === 'mystery')
+      return t('[E] Prověřit podezřelé místo', '[E] Investigate the suspicious spot');
     return tg.it.kind === 'toilet'
       ? t('[E] Zkusit dveře záchodu', '[E] Try the toilet door')
       : t('[E] Zkusit dveře kupé', '[E] Try the compartment door');
@@ -302,16 +464,55 @@ export class GameScene extends Phaser.Scene {
     const tg = this.target;
     if (!tg) return;
     sfx.blip(this);
-    if (tg.kind === 'incident') {
-      this.handleIncident(tg.inc);
-    } else {
-      const free = !tg.it.occupied;
-      this.say(
-        free
-          ? t('Dveře jsou volné. Nikdo uvnitř.', 'The door is free. Nobody inside.')
-          : t('Obsazeno. Zevnitř se ozve zakašlání.', 'Occupied. A cough comes from inside.'),
-      );
+    switch (tg.kind) {
+      case 'incident':
+        this.handleIncident(tg.inc);
+        break;
+      case 'npc':
+        this.talkToNpc(tg.npc);
+        break;
+      case 'mystery':
+        this.startSecret(this.state.investigate(tg.m.uid));
+        break;
+      case 'door':
+        this.tryDoor(tg.it);
+        break;
     }
+  }
+
+  private startSecret(node: string | undefined): void {
+    if (node) this.startDialogue({ startId: node });
+  }
+
+  private tryDoor(it: Interactable): void {
+    if (!it.occupied) {
+      this.say(t('Dveře jsou volné. Nikdo uvnitř.', 'The door is free. Nobody inside.'));
+      return;
+    }
+    const node = this.state.openDoor(it);
+    if (!node) {
+      this.say(
+        t('Tady už se nic zajímavého neděje.', 'Nothing interesting is happening here any more.'),
+      );
+      return;
+    }
+    this.indicators.get(it.id)?.setTexture('free');
+    this.startSecret(node);
+  }
+
+  private talkToNpc(npc: NpcId): void {
+    const talk = this.state.npcTalk(npc);
+    const d = npcDef(npc);
+    if (!talk) {
+      this.say(
+        t(
+          `${d.name} má teď plné ruce práce. Zkus to na další stanici.`,
+          `${d.name} is busy right now. Try again at the next station.`,
+        ),
+      );
+      return;
+    }
+    this.startDialogue({ startId: talk.node, npc });
   }
 
   private handleIncident(inc: ActiveIncident): void {
@@ -324,9 +525,14 @@ export class GameScene extends Phaser.Scene {
       this.finishIncident(inc, t('Opraveno kleštěmi a vírou.', 'Fixed with pliers and faith.'));
       return;
     }
-    // Branching dialogue arrives in phase 2; until then a passenger is settled by the protocol.
+    const start = inc.def.dialogue;
+    if (start && this.state.nodes.has(start)) {
+      // anger grows the longer the passenger waits
+      const anger = Math.min(90, inc.anger + inc.age * 0.4);
+      this.startDialogue({ startId: start, anger, incidentUid: inc.uid });
+      return;
+    }
     this.state.addChaos(-8);
-    this.state.addSanity(-2);
     this.finishIncident(inc, t('Vyřešeno podle předpisu.', 'Resolved by the book.'));
   }
 

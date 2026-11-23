@@ -1,8 +1,28 @@
 import { ANNOUNCEMENTS, stationAnnouncement } from '../content/announcements';
 import { INCIDENTS } from '../content/incidents';
 import { ROUTE, stationName } from '../content/route';
+import { NPCS } from '../content/npcs';
+import { playableNodes } from '../content';
+import type { DialogueNode } from './dialogue';
+import { clamp } from './math';
 import { applyPerks, offerPerks, type PerkDef, type PerkId, type PerkMods } from './perks';
+import {
+  addAffection,
+  canChat,
+  newRomance,
+  npcDef,
+  questAvailable,
+  solveQuestStep,
+  type RomanceState,
+} from './romance';
 import { Rng, subSeed } from './rng';
+import {
+  RANDOM_SECRET_CHANCE,
+  RANDOM_SECRET_INTERVAL,
+  RANDOM_SECRET_LIFETIME,
+  rollSecret,
+  type SecretKind,
+} from './secretEvents';
 import {
   TILE,
   generateTrain,
@@ -10,9 +30,19 @@ import {
   type SpawnPoint,
   type TrainLayout,
 } from './trainGenerator';
-import type { Effects, IncidentDef, RouteSegment, Text } from './types';
+import type { Effects, IncidentDef, NpcId, RouteSegment, Style, Text } from './types';
 
-export const clamp = (v: number, lo = 0, hi = 100): number => Math.min(hi, Math.max(lo, v));
+export { clamp };
+
+/** A random "something suspicious" spot that offers a secret event if the player investigates. */
+export interface Mystery {
+  uid: number;
+  x: number;
+  y: number;
+  carIndex: number;
+  /** Seconds left before it disappears. */
+  ttl: number;
+}
 
 export type RunStatus = 'running' | 'station' | 'won' | 'lost';
 export type LossReason = 'chaos' | 'sanity';
@@ -80,8 +110,6 @@ export class GameState {
 
   status: RunStatus = 'running';
   lossReason?: LossReason;
-  /** Set by the romance system once an NPC reaches the final stage. */
-  trueEnding = false;
   segment = 0;
   segmentTime = 0;
   runTime = 0;
@@ -90,11 +118,22 @@ export class GameState {
   perks: PerkId[] = [];
   stats: RunStats = { incidentsResolved: 0, brawlsWon: 0, brawlsLost: 0, secretsFound: 0 };
 
+  romance: RomanceState = newRomance();
+  mysteries: Mystery[] = [];
+  /** Occupied doors / secrets already opened this run. */
+  readonly usedDoors = new Set<string>();
+  readonly usedSecrets = new Set<string>();
+  /** Where each dateable NPC stands for the whole run. */
+  readonly npcSpots: Record<NpcId, SpawnPoint>;
+  /** Dialogue nodes playable in this mode (Family mode removes mature ones). */
+  readonly nodes: Map<string, DialogueNode>;
+
   private readonly rng: Rng;
   private readonly pool: IncidentDef[];
   private nextUid = 1;
   private announceIn = 20;
   private lastDefId = '';
+  private secretIn = RANDOM_SECRET_INTERVAL;
 
   constructor(opts: GameOptions) {
     this.seed = opts.seed;
@@ -103,6 +142,103 @@ export class GameState {
     this.layout = generateTrain(opts.seed);
     this.rng = new Rng(subSeed(opts.seed, 0xe7e7));
     this.pool = (opts.incidents ?? INCIDENTS).filter((i) => !(opts.familyMode && i.mature));
+    this.nodes = playableNodes(opts.familyMode);
+    this.npcSpots = this.placeNpcs();
+  }
+
+  /** One spot per NPC inside their car type, never two on the same tile. */
+  private placeNpcs(): Record<NpcId, SpawnPoint> {
+    const rng = new Rng(subSeed(this.seed, 0x4e50));
+    const taken = new Set<string>();
+    const out = {} as Record<NpcId, SpawnPoint>;
+    for (const n of NPCS) {
+      const inCar = this.layout.spawnPoints.filter(
+        (p) =>
+          this.layout.cars[p.carIndex]?.type === n.carType &&
+          !taken.has(`${p.x},${p.y}`) &&
+          Math.abs(p.y - 6) >= 2, // out of the central aisle
+      );
+      const pool = inCar.length > 0 ? inCar : this.layout.spawnPoints;
+      const spot = rng.pick(pool);
+      taken.add(`${spot.x},${spot.y}`);
+      out[n.id] = spot;
+    }
+    return out;
+  }
+
+  // ---- romance / dialogue ---------------------------------------------------------------------
+
+  /** True once an NPC became your partner and the run is won. */
+  get trueEnding(): boolean {
+    return this.status === 'won' && this.romance.chosen !== undefined;
+  }
+
+  addAffection(npc: NpcId, amount: number, style: Style): void {
+    addAffection(this.romance, npc, amount, style, this.mods.romanceGain);
+  }
+
+  solveQuest(npc: NpcId): void {
+    solveQuestStep(this.romance, npc, this.segment, this.mods.romanceGain);
+  }
+
+  /**
+   * Pick what an NPC talks about: their quest step if one is open, otherwise a chat (once per
+   * station). Returns undefined if they have nothing to say right now.
+   */
+  npcTalk(npc: NpcId): { node: string; kind: 'quest' | 'chat' } | undefined {
+    const q = questAvailable(this.romance, npc, this.segment);
+    if (q && this.nodes.has(q.node)) return { node: q.node, kind: 'quest' };
+    if (!canChat(this.romance, npc, this.segment)) return undefined;
+    const options = npcDef(npc).chatNodes.filter((id) => this.nodes.has(id));
+    if (options.length === 0) return undefined;
+    this.romance.lastChatSegment[npc] = this.segment;
+    return { node: this.rng.pick(options), kind: 'chat' };
+  }
+
+  /** Try an occupied toilet/compartment door. Each occupied door yields one secret event. */
+  openDoor(door: Interactable): string | undefined {
+    if (!door.occupied || this.usedDoors.has(door.id) || door.kind === 'unit') return undefined;
+    const kind: SecretKind = door.kind;
+    const ev = rollSecret(this.rng, kind, this.familyMode, this.usedSecrets);
+    if (!ev) return undefined;
+    this.usedDoors.add(door.id);
+    return this.startSecret(ev.id, ev.node);
+  }
+
+  /** Investigate a random mystery spot. */
+  investigate(uid: number): string | undefined {
+    const i = this.mysteries.findIndex((m) => m.uid === uid);
+    if (i < 0) return undefined;
+    this.mysteries.splice(i, 1);
+    const ev = rollSecret(this.rng, 'random', this.familyMode, this.usedSecrets);
+    return ev ? this.startSecret(ev.id, ev.node) : undefined;
+  }
+
+  private startSecret(id: string, node: string): string | undefined {
+    if (!this.nodes.has(node)) return undefined;
+    this.usedSecrets.add(id);
+    this.stats.secretsFound++;
+    return node;
+  }
+
+  private tickMysteries(dt: number): void {
+    for (const m of this.mysteries) m.ttl -= dt;
+    this.mysteries = this.mysteries.filter((m) => m.ttl > 0);
+    this.secretIn -= dt;
+    if (this.secretIn > 0) return;
+    this.secretIn = RANDOM_SECRET_INTERVAL;
+    if (this.mysteries.length > 0 || !this.rng.chance(RANDOM_SECRET_CHANCE)) return;
+    const taken = new Set([...this.incidents.map((i) => `${i.x},${i.y}`)]);
+    const spots = this.layout.spawnPoints.filter((p) => !taken.has(`${p.x},${p.y}`));
+    if (spots.length === 0) return;
+    const p = this.rng.pick(spots);
+    this.mysteries.push({
+      uid: this.nextUid++,
+      x: p.x,
+      y: p.y,
+      carIndex: p.carIndex,
+      ttl: RANDOM_SECRET_LIFETIME,
+    });
   }
 
   // ---- derived values -------------------------------------------------------------------------
@@ -242,6 +378,7 @@ export class GameState {
     }
     this.addChaos(chaosGain * this.mods.chaosRate * dt);
 
+    this.tickMysteries(dt);
     this.refillSchedule(input.player);
     while (
       this.schedule.length > 0 &&
@@ -282,6 +419,7 @@ export class GameState {
     this.addChaos(this.incidents.length * 3);
     this.incidents = [];
     this.schedule = [];
+    this.mysteries = [];
     const final = this.isFinalSegment;
     events.push({
       type: 'station',

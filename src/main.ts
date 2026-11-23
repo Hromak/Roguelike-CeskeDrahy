@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { BrawlScene } from './scenes/BrawlScene';
+import { DialogueScene } from './scenes/DialogueScene';
 import { GameScene } from './scenes/GameScene';
 import { HudScene } from './scenes/HudScene';
 import {
@@ -28,6 +30,8 @@ const game = new Phaser.Game({
     BestScene,
     GameScene,
     HudScene,
+    DialogueScene,
+    BrawlScene,
     PauseScene,
     PerkScene,
     EndScene,

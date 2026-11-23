@@ -49,7 +49,7 @@ Tile kinds: floor, wall, seat, table, counter, door (auto), toilet door (interac
 - **Romance:** three adult NPCs, stages Stranger → Friendly → Interested → Together; personal quest across stations.
   - _Pursuing several:_ only one can end up _Together_. Once an NPC is _Interested_, flirting (any affection gain) with another NPC costs the leader −10 affection ("Viděla jsem tě…"). Anyone at _Together_ locks the choice: other NPCs stop at _Friendly_ max. Affection gained with non-leaders is halved while a leader exists.
 - **Secret events:** hidden toilet/compartment encounters and random rolls; adult comedy / dark satire, flagged `mature`.
-- **Brawl:** timed-hit minigame overlay, 3–5 rounds, Space to hit; Stamina and perks change zone size/stun. Win: Chaos down. Loss: Sanity down, Chaos up. Brawl is resolved immediately (always ends before next station); if a station is reached mid-brawl the brawl is forfeited as a loss.
+- **Brawl:** timed-hit minigame overlay, 3–5 rounds, Space to hit; Stamina and perks change zone size/stun. Win: Chaos down. Loss: Sanity down, Chaos up. The run timer is paused while a brawl is on screen and every round times out after 3 s, so a brawl always ends before the next station.
 - **Perks:** 3 seeded offers per station, 1 pick; modifiers stack additively per stat, shown in HUD.
 - **HUD:** Chaos/Sanity/Stamina bars, next station + countdown + _zpoždění +X min_, perks icons, LED ticker with ČD-style announcements.
 
