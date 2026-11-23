@@ -41,12 +41,15 @@ test('game loads, menu appears and a run starts without console errors', async (
       return s ? { x: s.px, status: s.state.status } : undefined;
     });
   const before = await pos();
-  await page.keyboard.down('d');
-  await page.waitForTimeout(1500);
-  await page.keyboard.up('d');
-  const after = await pos();
   expect(before?.status).toBe('running');
-  expect((after?.x ?? 0) - (before?.x ?? 0)).toBeGreaterThan(40);
+  await page.keyboard.down('d');
+  // game time is capped per frame, so wait for the movement itself instead of a fixed delay
+  await page.waitForFunction(
+    (x0) => ((window as unknown as Win).__game?.scene.getScene('Game')?.px ?? 0) > x0 + 60,
+    before?.x ?? 0,
+    { timeout: 20_000 },
+  );
+  await page.keyboard.up('d');
 
   // pause menu opens and closes with Esc
   await page.keyboard.press('Escape');
